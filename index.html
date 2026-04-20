@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>I Ching Oracle — The Casting Chamber</title>
+<meta name="description" content="The Book of Changes. Cast the coins and consult the pattern.">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Inter:wght@400;500;600&display=swap');
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: linear-gradient(to bottom, #0c0a09, #1c1917, #0c0a09);
+    min-height: 100vh;
+    margin: 0;
+  }
+  .font-serif { font-family: 'Cormorant Garamond', Georgia, serif; }
+  .hexagram-line {
+    font-family: 'Courier New', monospace;
+    letter-spacing: -0.05em;
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .fade-in { animation: fadeIn 0.6s ease-out forwards; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spin { animation: spin 1s linear infinite; }
+</style>
+</head>
+<body>
+<div id="root" class="min-h-screen text-amber-50 p-6"></div>
+
+<script>
+// ─── HEXAGRAM LOOKUP (King Wen sequence) ────────────────────────
+// Keys are binary strings bottom-to-top (1=yang, 0=yin)
+const HEXAGRAM_LOOKUP = {
+  "111111": 1, "000000": 2, "100010": 3, "010001": 4, "111010": 5, "010111": 6,
+  "010000": 7, "000010": 8, "111011": 9, "110111": 10, "111000": 11, "000111": 12,
+  "101111": 13, "111101": 14, "001000": 15, "000100": 16, "100110": 17, "011001": 18,
+  "110000": 19, "000011": 20, "100101": 21, "101001": 22, "000001": 23, "100000": 24,
+  "100111": 25, "111001": 26, "100001": 27, "011110": 28, "010010": 29, "101101": 30,
+  "001110": 31, "011100": 32, "001111": 33, "111100": 34, "000101": 35, "101000": 36,
+  "101011": 37, "110101": 38, "001010": 39, "010100": 40, "110001": 41, "100011": 42,
+  "111110": 43, "011111": 44, "000110": 45, "011000": 46, "010110": 47, "011010": 48,
+  "101110": 49, "011101": 50, "100100": 51, "001001": 52, "001011": 53, "110100": 54,
+  "101100": 55, "001101": 56, "011011": 57, "110110": 58, "010011": 59, "110010": 60,
+  "110011": 61, "001100": 62, "101010": 63, "010101": 64
+};
+
+const HEXAGRAM_NAMES = {
+  1: "The Creative", 2: "The Receptive", 3: "Difficulty at the Beginning", 4: "Youthful Folly",
+  5: "Waiting", 6: "Conflict", 7: "The Army", 8: "Holding Together",
+  9: "The Taming Power of the Small", 10: "Treading", 11: "Peace", 12: "Standstill",
+  13: "Fellowship with Men", 14: "Possession in Great Measure", 15: "Modesty", 16: "Enthusiasm",
+  17: "Following", 18: "Work on What Has Been Spoiled", 19: "Approach", 20: "Contemplation",
+  21: "Biting Through", 22: "Grace", 23: "Splitting Apart", 24: "Return",
+  25: "Innocence", 26: "The Taming Power of the Great", 27: "The Corners of the Mouth", 28: "Preponderance of the Great",
+  29: "The Abysmal (Water)", 30: "The Clinging (Fire)", 31: "Influence", 32: "Duration",
+  33: "Retreat", 34: "The Power of the Great", 35: "Progress", 36: "Darkening of the Light",
+  37: "The Family", 38: "Opposition", 39: "Obstruction", 40: "Deliverance",
+  41: "Decrease", 42: "Increase", 43: "Breakthrough", 44: "Coming to Meet",
+  45: "Gathering Together", 46: "Pushing Upward", 47: "Oppression", 48: "The Well",
+  49: "Revolution", 50: "The Cauldron", 51: "The Arousing (Thunder)", 52: "Keeping Still (Mountain)",
+  53: "Development", 54: "The Marrying Maiden", 55: "Abundance", 56: "The Wanderer",
+  57: "The Gentle (Wind)", 58: "The Joyous (Lake)", 59: "Dispersion", 60: "Limitation",
+  61: "Inner Truth", 62: "Preponderance of the Small", 63: "After Completion", 64: "Before Completion"
+};
+
+const hexagramSymbol = (num) => String.fromCodePoint(0x4DC0 + num - 1);
+
+// ─── STATE ──────────────────────────────────────────────────────
+const state = {
+  question: "",
+  casting: false,
+  result: null,
+  error: null,
+  currentLine: 0
+};
+
+// ─── RANDOMNESS ─────────────────────────────────────────────────
+function getRandomBits(count) {
+  const arr = new Uint8Array(count);
+  crypto.getRandomValues(arr);
+  return Array.from(arr).map(v => v % 2);
+}
+
+// ─── CAST LOGIC ─────────────────────────────────────────────────
+function castLine(coins) {
+  const values = coins.map(c => c === 1 ? 3 : 2);
+  const sum = values.reduce((a, b) => a + b, 0);
+  const lineType = sum === 6 ? "old_yin" : sum === 7 ? "young_yang" : sum === 8 ? "young_yin" : "old_yang";
+  const isYang = sum === 7 || sum === 9;
+  const isChanging = sum === 6 || sum === 9;
+  return { coins, sum, lineType, isYang, isChanging };
+}
+
+async function performCast() {
+  if (!state.question.trim()) {
+    state.error = "State your question first. The I Ching does not work on vague bullshit.";
+    render();
+    return;
+  }
+  state.error = null;
+  state.casting = true;
+  state.result = null;
+  state.currentLine = 0;
+  render();
+
+  const bits = getRandomBits(18);
+  const lines = [];
+  for (let i = 0; i < 6; i++) {
+    const coins = bits.slice(i * 3, i * 3 + 3);
+    lines.push(castLine(coins));
+    await new Promise(r => setTimeout(r, 600));
+    state.currentLine = i + 1;
+    render();
+  }
+
+  const primaryBinary = lines.map(l => l.isYang ? "1" : "0").join("");
+  const primaryNumber = HEXAGRAM_LOOKUP[primaryBinary];
+
+  const hasChanges = lines.some(l => l.isChanging);
+  let transformedNumber = null, transformedBinary = null;
+  if (hasChanges) {
+    transformedBinary = lines.map(l => {
+      if (l.isChanging) return l.isYang ? "0" : "1";
+      return l.isYang ? "1" : "0";
+    }).join("");
+    transformedNumber = HEXAGRAM_LOOKUP[transformedBinary];
+  }
+
+  const changingLinePositions = lines
+    .map((l, i) => l.isChanging ? i + 1 : null)
+    .filter(x => x !== null);
+
+  state.result = {
+    question: state.question.trim(),
+    lines,
+    primary: { number: primaryNumber, binary: primaryBinary, name: HEXAGRAM_NAMES[primaryNumber] },
+    transformed: transformedNumber ? { number: transformedNumber, binary: transformedBinary, name: HEXAGRAM_NAMES[transformedNumber] } : null,
+    changingLines: changingLinePositions,
+    timestamp: new Date().toISOString()
+  };
+  state.casting = false;
+  render();
+}
+
+function copySummary() {
+  if (!state.result) return;
+  const r = state.result;
+  const linesStr = r.lines.map(l => l.isYang ? (l.isChanging ? "9" : "7") : (l.isChanging ? "6" : "8")).join(", ");
+  const summary = `Question: "${r.question}"
+Primary: #${r.primary.number} ${r.primary.name}
+Lines (bottom→top): ${linesStr}
+Changing lines: ${r.changingLines.length > 0 ? r.changingLines.join(", ") : "none"}${r.transformed ? `
+Transforms to: #${r.transformed.number} ${r.transformed.name}` : ""}
+Cast at: ${r.timestamp}
+Source: crypto.getRandomValues`;
+
+  navigator.clipboard.writeText(summary).then(() => {
+    const btn = document.getElementById('copy-btn');
+    if (btn) {
+      const originalText = btn.innerHTML;
+      btn.innerHTML = '✓ Copied';
+      setTimeout(() => { btn.innerHTML = originalText; }, 2000);
+    }
+  });
+}
+
+function reset() {
+  state.question = "";
+  state.casting = false;
+  state.result = null;
+  state.error = null;
+  state.currentLine = 0;
+  render();
+}
+
+// ─── RENDERING ──────────────────────────────────────────────────
+function renderLine(line, idx) {
+  const yangChar = "▬▬▬▬▬▬▬▬▬";
+  const yinChar = "▬▬▬   ▬▬▬";
+  const marker = line.isChanging ? (line.isYang ? " ⊗" : " ⊙") : "";
+  const color = line.isChanging ? "text-amber-400" : "text-amber-100/90";
+  const coinsStr = line.coins.map(c => c === 1 ? "H" : "T").join(" ");
+  return `
+    <div class="flex items-center gap-3 hexagram-line">
+      <span class="text-xs text-amber-600/60 w-6 text-right">${idx + 1}</span>
+      <span class="text-lg ${color}">${line.isYang ? yangChar : yinChar}${marker}</span>
+      <span class="text-xs text-amber-700/70 ml-auto">[${coinsStr}] = ${line.sum}</span>
+    </div>
+  `;
+}
+
+function renderHexagramVisual(binaryStr, changingPositions = []) {
+  const lines = binaryStr.split("").reverse();
+  return `
+    <div class="space-y-1.5 py-2">
+      ${lines.map((bit, i) => {
+        const actualPosition = 6 - i;
+        const isChanging = changingPositions.includes(actualPosition);
+        const color = isChanging ? "text-amber-400" : "text-amber-100";
+        return `<div class="flex justify-center">
+          <span class="hexagram-line text-xl ${color}">${bit === "1" ? "▬▬▬▬▬▬▬▬▬" : "▬▬▬   ▬▬▬"}</span>
+        </div>`;
+      }).join("")}
+    </div>
+  `;
+}
+
+function render() {
+  const root = document.getElementById('root');
+  const r = state.result;
+
+  root.innerHTML = `
+    <div class="max-w-3xl mx-auto">
+      <!-- Header -->
+      <div class="text-center mb-8">
+        <div class="text-6xl mb-3">☯</div>
+        <h1 class="text-3xl font-serif text-amber-100 mb-2">I Ching Oracle</h1>
+        <p class="text-amber-200/60 text-sm italic">Book of Changes · 易經 · The Casting Chamber</p>
+      </div>
+
+      <!-- Question Input -->
+      <div class="mb-6">
+        <label class="block text-amber-200/80 text-sm mb-2 font-medium">State your question clearly</label>
+        <textarea id="question-input"
+          ${state.casting ? 'disabled' : ''}
+          placeholder="What is the nature of this situation? Where should I focus my energy? What am I not seeing?"
+          class="w-full bg-stone-800/50 border border-amber-900/40 rounded-lg p-3 text-amber-50 placeholder:text-amber-700/50 focus:outline-none focus:border-amber-600/60 resize-none"
+          rows="2">${state.question}</textarea>
+        <p class="text-xs text-amber-700/60 mt-1.5 italic">Vague questions get vague answers. "Should I?" is weaker than "What is the nature of this?"</p>
+      </div>
+
+      <!-- Cast / Reset Button -->
+      <div class="flex gap-3">
+        <button id="cast-btn"
+          ${state.casting ? 'disabled' : ''}
+          class="flex-1 bg-amber-900/40 hover:bg-amber-800/50 disabled:opacity-50 border border-amber-700/50 rounded-lg py-3 text-amber-100 font-medium transition-all">
+          ${state.casting
+            ? `<span class="flex items-center justify-center gap-2"><span class="inline-block w-4 h-4 border-2 border-amber-200 border-t-transparent rounded-full spin"></span>Casting line ${state.currentLine} of 6...</span>`
+            : '🪙 Cast the Coins'}
+        </button>
+        ${r ? `<button id="reset-btn" class="bg-stone-800/50 hover:bg-stone-700/50 border border-amber-900/30 rounded-lg py-3 px-4 text-amber-200/80 transition-all">New Cast</button>` : ''}
+      </div>
+
+      <!-- Error -->
+      ${state.error ? `
+        <div class="mt-4 bg-red-950/40 border border-red-800/50 rounded-lg p-3 text-red-200 text-sm">
+          ⚠ ${state.error}
+        </div>
+      ` : ''}
+
+      <!-- Results -->
+      ${r ? `
+        <div class="mt-8 space-y-6 fade-in">
+
+          <!-- Question -->
+          <div class="bg-stone-900/60 border border-amber-900/30 rounded-lg p-4">
+            <div class="text-xs text-amber-700/80 uppercase tracking-wider mb-1">Question</div>
+            <div class="text-amber-100 italic">"${escapeHtml(r.question)}"</div>
+          </div>
+
+          <!-- The Cast -->
+          <div class="bg-stone-900/60 border border-amber-900/30 rounded-lg p-5">
+            <div class="text-xs text-amber-700/80 uppercase tracking-wider mb-3">The Cast (bottom to top)</div>
+            <div class="space-y-2">${r.lines.map((l, i) => renderLine(l, i)).join("")}</div>
+            <div class="text-xs text-amber-700/60 mt-3 pt-3 border-t border-amber-900/20">
+              ⊗ = changing yang (old) · ⊙ = changing yin (old) · H=heads(3), T=tails(2)
+            </div>
+          </div>
+
+          <!-- Primary Hexagram -->
+          <div class="bg-stone-900/60 border border-amber-800/40 rounded-lg p-6 text-center">
+            <div class="text-xs text-amber-700/80 uppercase tracking-wider mb-2">Primary Hexagram</div>
+            <div class="text-6xl text-amber-300 mb-2">${hexagramSymbol(r.primary.number)}</div>
+            <div class="text-2xl font-serif text-amber-100">#${r.primary.number} · ${r.primary.name}</div>
+            ${renderHexagramVisual(r.primary.binary, r.changingLines)}
+          </div>
+
+          ${r.transformed ? `
+            <div class="text-center text-amber-600/60">
+              <div class="text-xl">✦</div>
+              <div class="text-xs uppercase tracking-widest mt-1">
+                ${r.changingLines.length} changing line${r.changingLines.length > 1 ? "s" : ""} · Transforms into
+              </div>
+            </div>
+            <div class="bg-stone-900/60 border border-amber-800/40 rounded-lg p-6 text-center">
+              <div class="text-xs text-amber-700/80 uppercase tracking-wider mb-2">Transformed Hexagram</div>
+              <div class="text-6xl text-amber-300 mb-2">${hexagramSymbol(r.transformed.number)}</div>
+              <div class="text-2xl font-serif text-amber-100">#${r.transformed.number} · ${r.transformed.name}</div>
+              ${renderHexagramVisual(r.transformed.binary)}
+            </div>
+          ` : `
+            <div class="text-center text-amber-700/70 text-sm italic">No changing lines — the situation is stable. The primary hexagram stands alone.</div>
+          `}
+
+          <!-- Summary / Copy Block -->
+          <div class="bg-stone-950/80 border border-amber-900/30 rounded-lg p-4">
+            <div class="flex items-center justify-between mb-2">
+              <div class="text-xs text-amber-700/80 uppercase tracking-wider">Reading Summary</div>
+              <button id="copy-btn" class="text-xs text-amber-300 hover:text-amber-100 border border-amber-800/50 rounded px-3 py-1 transition-all">
+                📋 Copy
+              </button>
+            </div>
+            <pre class="text-xs text-amber-200/80 font-mono whitespace-pre-wrap">Question: "${escapeHtml(r.question)}"
+Primary: #${r.primary.number} ${r.primary.name}
+Lines (bottom→top): ${r.lines.map(l => l.isYang ? (l.isChanging ? "9" : "7") : (l.isChanging ? "6" : "8")).join(", ")}
+Changing lines: ${r.changingLines.length > 0 ? r.changingLines.join(", ") : "none"}${r.transformed ? `
+Transforms to: #${r.transformed.number} ${r.transformed.name}` : ""}
+Cast at: ${r.timestamp}
+Source: crypto.getRandomValues</pre>
+            <div class="text-xs text-amber-700/60 mt-3 italic">Copy this and paste into your I Ching Oracle project for the full reading.</div>
+          </div>
+
+        </div>
+      ` : ''}
+
+      <div class="mt-12 text-center text-xs text-amber-800/50 italic px-6">
+        "The Book of Changes contains the measure of heaven and earth; therefore it enables us to comprehend the Tao of heaven and earth and its order."
+      </div>
+    </div>
+  `;
+
+  // Attach event listeners after render
+  const input = document.getElementById('question-input');
+  if (input) {
+    input.addEventListener('input', (e) => { state.question = e.target.value; });
+  }
+  const castBtn = document.getElementById('cast-btn');
+  if (castBtn) castBtn.addEventListener('click', performCast);
+  const resetBtn = document.getElementById('reset-btn');
+  if (resetBtn) resetBtn.addEventListener('click', reset);
+  const copyBtn = document.getElementById('copy-btn');
+  if (copyBtn) copyBtn.addEventListener('click', copySummary);
+}
+
+function escapeHtml(str) {
+  return str.replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+// Initial render
+render();
+</script>
+</body>
+</html>
